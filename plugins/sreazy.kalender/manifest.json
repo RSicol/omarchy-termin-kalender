@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "id": "sreazy.kalender",
+  "name": "Kalender",
+  "version": "1.0.0",
+  "author": "sreazy",
+  "license": "MIT",
+  "description": "Die heutigen Termine aus khal (Zeit + Titel) in der Top-Leiste",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Kalender",
+    "description": "Zeigt die heutigen Termine aus dem lokalen khal-Kalender. Linksklick öffnet die Tagesansicht, Rechtsklick liest khal neu.",
+    "category": "Time",
+    "aliases": [
+      "termine",
+      "calendar"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "centerBegin",
+    "defaults": {
+      "refreshSeconds": 60,
+      "maxEvents": 3,
+      "maxTitleChars": 22,
+      "separator": " · ",
+      "emptyText": "keine Termine",
+      "allDayText": "ganztägig",
+      "khalCommand": "khal",
+      "dayViewCommand": "omarchy-launch-or-focus-tui khal interactive",
+      "errorText": "khal?"
+    },
+    "schema": [
+      {
+        "key": "refreshSeconds",
+        "type": "integer",
+        "label": "khal neu lesen (Sekunden)",
+        "min": 15,
+        "max": 3600,
+        "step": 15,
+        "defaultValue": 60,
+        "description": "Wie oft die lokale khal-Datenbank gelesen wird. Der Sync selbst läuft über vdirsyncer."
+      },
+      {
+        "key": "maxEvents",
+        "type": "integer",
+        "label": "Höchstens sichtbare Termine",
+        "min": 1,
+        "max": 10,
+        "step": 1,
+        "defaultValue": 3,
+        "description": "Weitere Termine des Tages erscheinen als +N."
+      },
+      {
+        "key": "maxTitleChars",
+        "type": "integer",
+        "label": "Titel kürzen ab (Zeichen)",
+        "min": 4,
+        "max": 80,
+        "step": 1,
+        "defaultValue": 22
+      },
+      {
+        "key": "separator",
+        "type": "string",
+        "label": "Trennzeichen zwischen Terminen",
+        "defaultValue": " · "
+      },
+      {
+        "key": "emptyText",
+        "type": "string",
+        "label": "Text ohne Termine",
+        "defaultValue": "keine Termine"
+      },
+      {
+        "key": "errorText",
+        "type": "string",
+        "label": "Anzeige, wenn khal nicht antwortet",
+        "defaultValue": "khal?",
+        "description": "Ein kaputter Kalender darf nicht wie ein freier Tag aussehen."
+      },
+      {
+        "key": "allDayText",
+        "type": "string",
+        "label": "Text für ganztägige Termine ohne Titel",
+        "defaultValue": "ganztägig"
+      },
+      {
+        "key": "khalCommand",
+        "type": "string",
+        "label": "khal-Kommando",
+        "defaultValue": "khal"
+      },
+      {
+        "key": "dayViewCommand",
+        "type": "string",
+        "label": "Kommando für die Tagesansicht",
+        "defaultValue": "omarchy-launch-or-focus-tui khal interactive"
+      }
+    ]
+  }
+}

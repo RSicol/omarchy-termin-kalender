@@ -1,0 +1,1002 @@
+Kalender-Termine im Uhr-Popup
+=============================
+
+Diff des Uhr-Klons (plugins/sreazy.clock) gegen das eingebaute Original
+(/usr/share/omarchy/shell/plugins/panels/clock) aus Omarchy 4.0.0.alpha,
+Stand 2026-12-04. Nicht anwenden, sondern lesen: er zeigt, was der Klon
+gegenüber dem Original ergänzt.
+
+  * neu: Events.js          Tagesschlüssel, Tageseimer, Punkte, Zeilen
+  * neu: Termine.qml        der Terminabschnitt im Popup
+  * Panel.qml               Abschnitt einhängen, Tageszellen klickbar machen,
+                            Punkte zeichnen, Auswahl an Termine melden
+  * manifest.json           eigener Name, Einstellungen, omarchy.clonedFrom
+
+Nach einem Omarchy-Update aktuell halten:
+
+  omarchy plugin clone omarchy.clock          # Original neu klonen (z.B. sreazy.clock)
+  patch -p0 < patches/0001-kalender-popup.patch   # im Plugin-Ordner, gegen den neuen Klon
+  # oder die Ergänzungen von Hand nachziehen; Termine.qml und Events.js sind
+  # eigenständig und brauchen nur die Panel.qml-Haken
+
+diff -ruN --exclude=bin omarchy-clock-upstream/Events.js clone/Events.js
+--- omarchy-clock-upstream/Events.js	1970-01-01 01:00:00
++++ clone/Events.js	2026-12-04 14:39:54
+@@ -0,0 +1,191 @@
++// Pure helpers for the calendar popup's event section.
++//
++// The data comes from bin/kalender-events (see lib/kalender-events), which has
++// already turned khal's one-array-per-day output into a stable document:
++//
++//   { "month": "2026-12", "days": [[event, ...], ...] }   one bucket per day
++//   { "date": "2026-12-04", "events": [event, ...] }      today
++//   { "error": "..." }                                     khal could not answer
++//
++// Keys are plain "YYYY-MM-DD" strings so nothing here has to parse a date in
++// the user's khal format. No Qt in this file: tests/events.test.js runs it
++// under node.
++
++function asText(value) {
++  return value === undefined || value === null ? "" : String(value)
++}
++
++function isPlainObject(value) {
++  return value !== null && typeof value === "object" && !Array.isArray(value)
++}
++
++function pad2(value) {
++  var number = Math.floor(Number(value))
++  return (number < 10 ? "0" : "") + number
++}
++
++// Months are 0-based here, like JavaScript's Date and like the rest of the
++// clock panel. Only the "YYYY-MM" key a document carries is 1-based, and that
++// conversion happens in monthKey alone.
++function dateKey(year, month, day) {
++  return asText(year) + "-" + pad2(Number(month) + 1) + "-" + pad2(day)
++}
++
++function monthKey(year, month) {
++  return asText(year) + "-" + pad2(Number(month) + 1)
++}
++
++// Days in the month, so a test can tell a complete answer from a truncated one.
++function monthLength(year, month) {
++  var y = Math.floor(Number(year))
++  var m = Math.floor(Number(month))
++  if (!isFinite(y) || !isFinite(m) || m < 0 || m > 11) return 0
++  return new Date(y, m + 1, 0).getDate()
++}
++
++// 0-based position of `key` inside the month, or -1 when it is elsewhere.
++// Comparing the string prefix keeps this a string operation: no timezone can
++// move a day across a boundary the way a Date round-trip could.
++function dayIndex(key, year, month) {
++  var prefix = monthKey(year, month) + "-"
++  var text = asText(key)
++  if (text.slice(0, prefix.length) !== prefix) return -1
++  var day = Number(text.slice(prefix.length))
++  if (!isFinite(day) || day < 1 || day > 31) return -1
++  return day - 1
++}
++
++function normalizeEvent(item) {
++  if (!isPlainObject(item)) return null
++  var title = asText(item.title).trim()
++  var start = asText(item.start).trim()
++  var end = asText(item.end).trim()
++  var allDay = item.allDay === true || asText(item.allDay).toLowerCase() === "true"
++  if (title === "" && start === "" && !allDay) return null
++  return { start: start, end: end, title: title, allDay: allDay }
++}
++
++function normalizeEvents(list) {
++  if (!Array.isArray(list)) return []
++  var events = []
++  for (var i = 0; i < list.length; i++) {
++    var event = normalizeEvent(list[i])
++    if (event) events.push(event)
++  }
++  return events
++}
++
++// A month answer -> { month, days, error }. `days` is always an array, and a
++// bucket that is not a list becomes an empty day rather than throwing the
++// whole month away.
++function parseMonth(raw) {
++  var text = asText(raw).trim()
++  if (text === "") return { month: "", days: [], error: "" }
++  var data = null
++  try {
++    data = JSON.parse(text)
++  } catch (error) {
++    return { month: "", days: [], error: "khal antwortet nicht in JSON" }
++  }
++  if (!isPlainObject(data)) return { month: "", days: [], error: "khal antwortet nicht in JSON" }
++  var buckets = Array.isArray(data.days) ? data.days : []
++  var days = buckets.map(function(bucket) { return normalizeEvents(bucket) })
++  return { month: asText(data.month), days: days, error: asText(data.error) }
++}
++
++// A day answer -> { date, events, error }.
++function parseDay(raw) {
++  var text = asText(raw).trim()
++  if (text === "") return { date: "", events: [], error: "" }
++  var data = null
++  try {
++    data = JSON.parse(text)
++  } catch (error) {
++    return { date: "", events: [], error: "khal antwortet nicht in JSON" }
++  }
++  if (!isPlainObject(data)) return { date: "", events: [], error: "khal antwortet nicht in JSON" }
++  return { date: asText(data.date), events: normalizeEvents(data.events), error: asText(data.error) }
++}
++
++// The events of one day out of a month answer.
++function eventsForDay(days, year, month, key) {
++  var index = dayIndex(key, year, month)
++  if (index < 0 || !Array.isArray(days) || index >= days.length) return []
++  var bucket = days[index]
++  return Array.isArray(bucket) ? bucket : []
++}
++
++// Which days of the month carry anything, for the dots under the day numbers:
++// { "2026-12-04": 2, ... }. Days without events are left out, so a lookup with
++// a missing key is simply falsey.
++function countsForMonth(days, year, month) {
++  var counts = {}
++  if (!Array.isArray(days)) return counts
++  for (var index = 0; index < days.length; index++) {
++    var bucket = days[index]
++    if (!Array.isArray(bucket) || bucket.length === 0) continue
++    counts[dateKey(year, month, index + 1)] = bucket.length
++  }
++  return counts
++}
++
++// "14:00" for a timed event, "ganztägig" for a day event without a time.
++function timeLabel(event, allDayText) {
++  var item = event || {}
++  if (item.allDay || asText(item.start) === "") return asText(allDayText)
++  return asText(item.start)
++}
++
++// "14:00–15:00" for the row's right side; "" when there is no range to show.
++function rangeLabel(event) {
++  var item = event || {}
++  var start = asText(item.start)
++  var end = asText(item.end)
++  if (start === "") return ""
++  if (end === "" || end === start) return start
++  return start + "–" + end
++}
++
++// One event as one line: what a reader needs when the tooltip or a
++// notification lists the day.
++function summaryLine(event, allDayText) {
++  var item = event || {}
++  var title = asText(item.title)
++  var when = rangeLabel(item)
++  if (item.allDay) {
++    if (title === "") return asText(allDayText)
++    return when === "" ? title + " (" + asText(allDayText) + ")" : title + " (" + when + ")"
++  }
++  if (title === "") return when
++  return when === "" ? title : when + " " + title
++}
++
++// The answer of a save (`kalender-events add`) -> { ok, error, title, start,
++// end }. Anything unreadable is a failed save: a form that silently closed
++// would lose what was typed.
++function parseSave(raw) {
++  var text = asText(raw).trim()
++  if (text === "") return { ok: false, error: "keine Antwort von khal" }
++  var data = null
++  try {
++    data = JSON.parse(text)
++  } catch (error) {
++    return { ok: false, error: "khal antwortet nicht in JSON" }
++  }
++  if (!isPlainObject(data)) return { ok: false, error: "khal antwortet nicht in JSON" }
++  return {
++    ok: data.ok === true,
++    error: asText(data.error),
++    title: asText(data.title),
++    start: asText(data.start),
++    end: asText(data.end),
++    day: asText(data.day)
++  }
++}
++
++// The whole day in one line, for the section's header.
++function summaryOf(events, emptyText, allDayText) {
++  var list = Array.isArray(events) ? events : []
++  if (list.length === 0) return asText(emptyText)
++  return list.map(function(event) { return summaryLine(event, allDayText) }).join("  ·  ")
++}
+\ No newline at end of file
+diff -ruN --exclude=bin omarchy-clock-upstream/Panel.qml clone/Panel.qml
+--- omarchy-clock-upstream/Panel.qml	2026-12-04 13:56:33
++++ clone/Panel.qml	2026-12-04 14:41:34
+@@ -92,6 +92,43 @@
+   readonly property int weekColumnWidth: Style.space(32)
+   readonly property int gutterWidth: Style.space(14)
+ 
++  // ---- Events. The popup reads the same local khal database as the bar
++  //      widget beside it, through the helper both plugins carry. khal is only
++  //      asked while the popup is open, and one run answers the whole month.
++  readonly property string khalCommand: String(setting("khalCommand", "khal"))
++  readonly property string eventsHelperPath: String(Qt.resolvedUrl("bin/kalender-events")).replace(/^file:\/\//, "")
++  readonly property string emptyText: String(setting("emptyText", "keine Termine"))
++  readonly property string allDayText: String(setting("allDayText", "ganztägig"))
++  readonly property string eventCalendar: String(setting("calendar", ""))
++  readonly property string syncCommand: String(setting("syncCommand", "vdirsyncer sync"))
++  // Filled in by Termine.qml, which owns the event data: which days carry
++  // something ({ "2026-12-04": 2, ... }) and which day its list is showing.
++  // The grid reads these rather than reaching into Termine: this panel's
++  // content is built lazily, so at grid-construction time the section does not
++  // exist yet and an id reference would be a ReferenceError.
++  property var eventCounts: ({})
++  property string selectedDayKey: ""
++  // The event section registers itself here when it is created: it lives in
++  // the popup's content component, so an id reference from this root scope
++  // would not resolve.
++  property var eventSection: null
++  // True while the new-event form owns the keyboard, so the calendar's own
++  // shortcuts (t, [, ] ...) do not fire while a title is being typed.
++  property bool editingEvent: false
++
++  function selectDay(key) {
++    if (root.eventSection) root.eventSection.select(key)
++  }
++
++  function stepDay(delta) {
++    if (root.eventSection) root.eventSection.stepDay(delta)
++  }
++
++  // Right-click on a day in the grid: write an event for that day.
++  function createEvent(dayKey) {
++    if (root.eventSection) root.eventSection.beginCreate(dayKey)
++  }
++
+   function open() {
+     refresh()
+     root.controller.show()
+@@ -136,6 +173,9 @@
+   function refresh() {
+     root.today = new Date()
+     root.goToToday()
++    // The event section is built with the popup's content, so on the first
++    // open it does not exist yet; it asks khal itself as soon as it does.
++    if (root.eventSection) root.eventSection.refresh()
+   }
+ 
+   function goToToday() {
+@@ -269,7 +309,7 @@
+       property alias expectancyField: expectancyField
+       implicitHeight: calendarColumn.implicitHeight
+       anchors.fill: parent
+-      blocked: root.editingLife
++      blocked: root.editingLife || root.editingEvent
+       onMoveRequested: function(dx, dy) {
+         if (dx !== 0) root.moveMonth(dx)
+         if (dy !== 0) root.moveYear(dy)
+@@ -284,6 +324,13 @@
+         else if (t === "}") root.moveYear(1)
+         else if (t === "t" || t === "T") root.goToToday()
+         else if (t === "w" || t === "W") root.toggleWeekStart()
++        // The event list follows the selected day; these walk it without a
++        // pointer, the same way the chevrons walk the months.
++        else if (t === ",") root.stepDay(-1)
++        else if (t === ".") root.stepDay(1)
++        // Right-clicking a day does the same; this is the way in for a
++        // keyboard, and it lands on the selected day.
++        else if (t === "n" || t === "N") root.createEvent(root.eventSection ? root.eventSection.selectedKey : "")
+       }
+ 
+       Flickable {
+@@ -688,14 +735,21 @@
+                       height: root.cellHeight
+                       radius: Style.cornerRadius
+                       // Today is outlined, not filled: a lit-up block shouts
+-                      // over a grid this quiet.
+-                      color: "transparent"
++                      // over a grid this quiet. The selected day gets the
++                      // faintest fill instead, so "the day listed below" is
++                      // visible without competing with today's outline.
++                      color: modelData.key === root.selectedDayKey
++                        ? Style.hoverFillFor(root.contentForeground, Commons.Color.accent)
++                        : "transparent"
+                       border.width: modelData.today ? Style.spacing.hairline : 0
+                       border.color: Style.normalBorderFor(root.contentForeground, Commons.Color.accent)
+ 
+                       Text {
+                         textFormat: Text.PlainText
+                         anchors.centerIn: parent
++                        // Raised a few pixels so the day's dot sits under it
++                        // instead of on top of it.
++                        anchors.verticalCenterOffset: root.eventCounts[modelData.key] ? -Style.space(3) : 0
+                         text: Commons.I18n.formatNumber(modelData.day)
+                         color: modelData.inMonth
+                           ? (modelData.weekend ? Qt.darker(root.contentForeground, 1.45) : root.contentForeground)
+@@ -704,6 +758,35 @@
+                         font.pixelSize: Style.font.body
+                         font.bold: modelData.today
+                       }
++
++                      // A day with something on, marked the quietest way the
++                      // grid allows: one small dot, the accent for the
++                      // selected day and a dimmed foreground for the rest.
++                      Rectangle {
++                        visible: root.eventCounts[modelData.key] > 0
++                        anchors.horizontalCenter: parent.horizontalCenter
++                        anchors.bottom: parent.bottom
++                        anchors.bottomMargin: Style.space(4)
++                        width: Style.space(3)
++                        height: width
++                        radius: width / 2
++                        color: modelData.key === root.selectedDayKey
++                          ? Style.selectedStateColor(root.contentForeground, Commons.Color.accent)
++                          : Qt.darker(root.contentForeground, 1.6)
++                      }
++
++                      // Left picks the day the list below follows; right
++                      // opens the form for a new event on that day.
++                      MouseArea {
++                        anchors.fill: parent
++                        enabled: modelData.inMonth
++                        acceptedButtons: Qt.LeftButton | Qt.RightButton
++                        cursorShape: Qt.PointingHandCursor
++                        onClicked: function(mouse) {
++                          if (mouse.button === Qt.RightButton) root.createEvent(modelData.key)
++                          else root.selectDay(modelData.key)
++                        }
++                      }
+                     }
+                   }
+                 }
+@@ -783,6 +866,29 @@
+                 onClicked: root.moveMonth(1)
+               }
+             }
++          }
++
++          // ---- Events: today's schedule under the grid, and the schedule of
++          //      whichever day was clicked (today until then). Last in the
++          //      column, so the month grid keeps the popup's reading order.
++          //      No wrapper item around it: a Column takes a child's height
++          //      from its implicitHeight, and a binding to this item's id from
++          //      a wrapper would run before the item exists.
++          Termine {
++            id: termine
++            host: root
++            anchors.horizontalCenter: parent.horizontalCenter
++            width: gridColumn.width
++            foreground: root.contentForeground
++            fontFamily: root.contentFontFamily
++            active: root.opened
++            viewYear: root.viewYear
++            viewMonth: root.viewMonth
++            todayKey: root.todayKey
++            helperPath: root.eventsHelperPath
++            khalCommand: root.khalCommand
++            emptyText: root.emptyText
++            allDayText: root.allDayText
+           }
+         }
+       }
+diff -ruN --exclude=bin omarchy-clock-upstream/Termine.qml clone/Termine.qml
+--- omarchy-clock-upstream/Termine.qml	1970-01-01 01:00:00
++++ clone/Termine.qml	2026-12-04 14:44:06
+@@ -0,0 +1,537 @@
++import QtQuick
++import Quickshell
++import Quickshell.Io
++import qs.Commons
++import qs.Commons as Commons
++import qs.Ui
++import "Events.js" as Events
++
++// The event section of the calendar popup: today's schedule under the month
++// grid, a dot on every day of the month that has something on, the selected
++// day's schedule when a day is clicked, and a right-click away a form that
++// writes a new event back to the calendar.
++//
++// khal itself is read and written through bin/kalender-events, which
++// normalises the two awkward parts of khal's output (one JSON array per day,
++// and START/END dated in the user's own format). This file only turns those
++// documents into rows and the form into one `add` call.
++Item {
++  id: root
++
++  // Injected by Panel.qml.
++  // The panel this section reports to: it publishes which days carry events
++  // and which day is selected, so the grid can read them without an id
++  // reference to an item that is created after it.
++  property var host: null
++  property color foreground: Commons.Color.foreground
++  property string fontFamily: Style.font.family
++  // The popup is open: only then is it worth asking khal anything.
++  property bool active: false
++  property int viewYear: 0
++  property int viewMonth: 0
++  property string todayKey: ""
++  property string helperPath: ""
++  property string khalCommand: "khal"
++  property string emptyText: "keine Termine"
++  property string allDayText: "ganztägig"
++  // Where a new event lands; empty means khal's own default calendar, which is
++  // what `khal new` without -a uses.
++  property string calendar: ""
++  // Run after a save so the event reaches the server without waiting for the
++  // next timer tick. Empty switches it off.
++  property string syncCommand: "vdirsyncer sync"
++
++  // The day whose schedule is listed. Follows today when today is on screen,
++  // and the first of the month after stepping away from it, so the list never
++  // points at a day the grid cannot show.
++  property string selectedKey: ""
++
++  // ---- The new-event form. It holds its own copy of the day, so clicking
++  //      another day while writing does not silently retarget the event.
++  property bool editing: false
++  property string draftDay: ""
++  property string draftStart: "09:00"
++  property string draftEnd: "10:00"
++  property string draftTitle: ""
++  property string saveMessage: ""
++  property bool saveFailed: false
++
++  // One array of events per day of the visible month, straight from the helper.
++  property var days: []
++  property string monthError: ""
++  // Today's own answer: the fallback for a month the helper could not read.
++  property var todayEvents: []
++  property string todayError: ""
++
++  readonly property var locale: Qt.locale(Commons.I18n.formatLocale)
++  readonly property var selectedEvents: eventsForSelectedDay()
++  readonly property string emptyLabel: emptyLabelFor()
++
++  // The event list is a read-out, so it never blocks: a day with nothing on
++  // says so, and a khal that cannot answer says that instead. The two must not
++  // be confused with each other.
++  function emptyLabelFor() {
++    if (root.selectedKey === root.todayKey && root.todayError !== "") return "khal: " + root.todayError
++    if (root.monthError !== "") return "khal: " + root.monthError
++    return root.emptyText
++  }
++
++  function eventsForSelectedDay() {
++    var fromMonth = Events.eventsForDay(root.days, root.viewYear, root.viewMonth, root.selectedKey)
++    if (fromMonth.length > 0) return fromMonth
++    // A month the helper could not read leaves every day empty; today still
++    // has its own, format-free answer.
++    if (root.selectedKey === root.todayKey && Array.isArray(root.todayEvents)) return root.todayEvents
++    return fromMonth
++  }
++
++  function followMonth() {
++    if (!root.todayKey) return
++    var prefix = Events.monthKey(root.viewYear, root.viewMonth) + "-"
++    root.selectedKey = root.todayKey.indexOf(prefix) === 0
++      ? root.todayKey
++      : Events.dateKey(root.viewYear, root.viewMonth, 1)
++  }
++
++  function select(key) {
++    var next = String(key || "")
++    if (next !== "") root.selectedKey = next
++  }
++
++  // Right-clicking a day opens the form for that day. It starts on the
++  // selected day, so the common case (an event today) is one right-click and
++  // typing.
++  function beginCreate(dayKey) {
++    var key = String(dayKey || root.selectedKey || root.todayKey)
++    if (key) root.select(key)
++    root.draftDay = key
++    root.draftTitle = ""
++    root.draftStart = "09:00"
++    root.draftEnd = "10:00"
++    root.saveMessage = ""
++    root.saveFailed = false
++    root.editing = true
++    if (root.host) root.host.editingEvent = true
++    Qt.callLater(function() { if (titleField) titleField.forceActiveFocus() })
++  }
++
++  // The form's own day, named the way the hero names dates.
++  function draftHeading() {
++    var parts = String(root.draftDay || "").split("-")
++    if (parts.length !== 3) return ""
++    var date = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 12)
++    return date.toLocaleDateString(root.locale, Commons.I18n.t("clock.dayMonthFormat"))
++  }
++
++  // Escape leaves the form, Return saves it, Tab moves between the fields.
++  // The panel forwards keys while `editingEvent` is set, so nothing here
++  // collides with the calendar's own shortcuts.
++  function formKey(event) {
++    if (event.key === Qt.Key_Escape) {
++      root.cancelCreate()
++      event.accepted = true
++    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
++      root.submitCreate()
++      event.accepted = true
++    }
++  }
++
++  // Right-clicking an existing entry starts from its time, so an event that
++  // repeats can be written without typing the hours again.
++  function beginCreateFrom(event) {
++    root.beginCreate(root.selectedKey)
++    if (!event) return
++    if (!event.allDay && String(event.start) !== "") root.draftStart = String(event.start)
++    if (!event.allDay && String(event.end) !== "") root.draftEnd = String(event.end)
++    if (String(event.title) !== "") root.draftTitle = String(event.title)
++  }
++
++  function cancelCreate() {
++    root.editing = false
++    root.saveMessage = ""
++    if (root.host) root.host.editingEvent = false
++  }
++
++  function submitCreate() {
++    if (addQuery.running) return
++    addQuery.running = true
++  }
++
++  // The helper answers one document: {"ok": true, ...} or {"ok": false,
++  // "error": "..."}. A refused save keeps the form up with the reason beside
++  // it, so nothing typed is lost.
++  function applySave(raw) {
++    var answer = Events.parseSave(raw)
++    if (!answer.ok) {
++      root.saveFailed = true
++      root.saveMessage = answer.error || "nicht gespeichert"
++      return
++    }
++    root.saveFailed = false
++    root.saveMessage = "gespeichert: " + answer.title + " " + answer.start + "–" + answer.end
++    root.editing = false
++    if (root.host) root.host.editingEvent = false
++    root.refresh()
++    if (root.syncCommand !== "") Util.execDetached(root.syncCommand)
++  }
++
++  // Step the listed day inside the visible month. Past the edges this does
++  // nothing: another month is the panel's move to make, and it moves the view
++  // with it.
++  function stepDay(delta) {
++    var index = Events.dayIndex(root.selectedKey, root.viewYear, root.viewMonth)
++    if (index < 0) return
++    var next = index + Number(delta)
++    if (next < 0 || next >= Events.monthLength(root.viewYear, root.viewMonth)) return
++    root.selectedKey = Events.dateKey(root.viewYear, root.viewMonth, next + 1)
++  }
++
++  // Hand the grid what it needs. Plain properties, not bindings into this
++  // item: the panel's content is built lazily, and the grid is created before
++  // this section exists. The counts are computed here from the days that just
++  // arrived rather than read back off a binding, which QML may not have
++  // re-evaluated yet inside the change handler.
++  function publish() {
++    if (!root.host) return
++    root.host.eventCounts = Events.countsForMonth(root.days, root.viewYear, root.viewMonth)
++    root.host.selectedDayKey = root.selectedKey
++  }
++
++  function refresh() {
++    if (root.helperPath === "") return
++    if (!monthQuery.running) monthQuery.running = true
++    if (!todayQuery.running) todayQuery.running = true
++  }
++
++  function dayHeading() {
++    var index = Events.dayIndex(root.selectedKey, root.viewYear, root.viewMonth)
++    if (index < 0) return ""
++    // Noon, so a DST change at midnight cannot move the date a day either way.
++    var date = new Date(root.viewYear, root.viewMonth, index + 1, 12)
++    return date.toLocaleDateString(root.locale, Commons.I18n.t("clock.dayMonthFormat"))
++  }
++
++  implicitHeight: column.implicitHeight
++
++  onActiveChanged: if (active) refresh()
++  onDaysChanged: publish()
++  onSelectedKeyChanged: publish()
++  onViewYearChanged: {
++    followMonth()
++    publish()
++    refresh()
++  }
++  onViewMonthChanged: {
++    followMonth()
++    publish()
++    refresh()
++  }
++  onTodayKeyChanged: {
++    followMonth()
++    publish()
++    refresh()
++  }
++  Component.onCompleted: {
++    // Register with the panel first: it calls back into this section for the
++    // day list, and it cannot reach into the popup's content scope itself.
++    if (root.host) root.host.eventSection = root
++    followMonth()
++    publish()
++    if (root.active) root.refresh()
++  }
++
++  // Today's events carry no date format to get wrong, so this is the answer
++  // the popup can always trust.
++  Process {
++    id: todayQuery
++    command: ["python3", root.helperPath, "day", root.khalCommand]
++    stdout: StdioCollector {
++      waitForEnd: true
++      onStreamFinished: {
++        var answer = Events.parseDay(text)
++        root.todayEvents = answer.events
++        root.todayError = answer.error
++      }
++    }
++  }
++
++  // One khal run for the whole visible month: the dots under the day numbers
++  // and every day's schedule come out of the same answer.
++  Process {
++    id: monthQuery
++    command: ["python3", root.helperPath, "month", Events.monthKey(root.viewYear, root.viewMonth), root.khalCommand]
++    stdout: StdioCollector {
++      waitForEnd: true
++      onStreamFinished: {
++        var answer = Events.parseMonth(text)
++        root.days = answer.days
++        root.monthError = answer.error
++      }
++    }
++  }
++
++  // Writing goes through the helper for the same reason reading does: the date
++  // has to be said in the format this khal understands.
++  Process {
++    id: addQuery
++    command: ["python3", root.helperPath, "add", root.draftDay, root.draftStart,
++              root.draftEnd, root.draftTitle, root.khalCommand, root.calendar]
++    stdout: StdioCollector {
++      waitForEnd: true
++      onStreamFinished: root.applySave(text)
++    }
++  }
++
++  // khal is local and cheap, but a popup left open for hours on end should not
++  // show yesterday's schedule.
++  Timer {
++    interval: 300000
++    running: root.active
++    repeat: true
++    onTriggered: root.refresh()
++  }
++
++  Column {
++    id: column
++    width: root.width
++    spacing: Style.space(6)
++
++    // ---- Heading: what the section is, which day it is listing, and — on a
++    //      right click — the way to add to it.
++    Item {
++      width: parent.width
++      height: Math.max(heading.implicitHeight, dayLabel.implicitHeight) + Style.space(2)
++
++      Text {
++        id: heading
++        textFormat: Text.PlainText
++        anchors.left: parent.left
++        anchors.bottom: parent.bottom
++        text: "TERMINE"
++        color: Qt.darker(root.foreground, 1.6)
++        font.family: root.fontFamily
++        font.pixelSize: Style.font.caption
++        font.letterSpacing: 1
++        font.bold: true
++      }
++
++      Text {
++        id: dayLabel
++        textFormat: Text.PlainText
++        anchors.right: parent.right
++        anchors.bottom: parent.bottom
++        text: root.editing ? root.draftHeading() : root.dayHeading()
++        color: Qt.darker(root.foreground, 1.3)
++        font.family: root.fontFamily
++        font.pixelSize: Style.font.caption
++        font.letterSpacing: 1
++      }
++
++      MouseArea {
++        id: headingMouse
++        anchors.fill: parent
++        acceptedButtons: Qt.RightButton
++        hoverEnabled: true
++        cursorShape: root.editing ? Qt.ArrowCursor : Qt.PointingHandCursor
++        onClicked: if (!root.editing) root.beginCreate(root.selectedKey)
++
++        PanelToolTip {
++          visible: parent.containsMouse && !root.editing
++          text: "Rechtsklick: Termin anlegen"
++          fontFamily: root.fontFamily
++        }
++      }
++    }
++
++    Rectangle {
++      width: parent.width
++      height: Style.spacing.hairline
++      color: root.foreground
++      opacity: 0.1
++    }
++
++    // ---- The new-event form. Only one editor at a time, and it takes the
++    //      keyboard until it is saved or abandoned.
++    Column {
++      id: form
++      visible: root.editing
++      width: parent.width
++      spacing: Style.space(6)
++
++      TextField {
++        id: titleField
++        width: parent.width
++        placeholderText: "Titel"
++        text: root.draftTitle
++        foreground: root.foreground
++        font.family: root.fontFamily
++        onTextEdited: root.draftTitle = text
++        onAccepted: root.submitCreate()
++        Keys.onPressed: function(event) { root.formKey(event) }
++      }
++
++      Row {
++        spacing: Style.space(6)
++
++        TextField {
++          id: startField
++          width: Style.space(74)
++          placeholderText: "von"
++          text: root.draftStart
++          foreground: root.foreground
++          font.family: root.fontFamily
++          inputMethodHints: Qt.ImhDigitsOnly
++          onTextEdited: root.draftStart = text
++          onAccepted: root.submitCreate()
++          Keys.onPressed: function(event) { root.formKey(event) }
++        }
++
++        Text {
++          anchors.verticalCenter: parent.verticalCenter
++          textFormat: Text.PlainText
++          text: "bis"
++          color: Qt.darker(root.foreground, 1.6)
++          font.family: root.fontFamily
++          font.pixelSize: Style.font.bodySmall
++        }
++
++        TextField {
++          id: endField
++          width: Style.space(74)
++          placeholderText: "bis"
++          text: root.draftEnd
++          foreground: root.foreground
++          font.family: root.fontFamily
++          inputMethodHints: Qt.ImhDigitsOnly
++          onTextEdited: root.draftEnd = text
++          onAccepted: root.submitCreate()
++          Keys.onPressed: function(event) { root.formKey(event) }
++        }
++
++        Text {
++          anchors.verticalCenter: parent.verticalCenter
++          textFormat: Text.PlainText
++          text: root.draftHeading()
++          color: Qt.darker(root.foreground, 1.4)
++          font.family: root.fontFamily
++          font.pixelSize: Style.font.bodySmall
++          elide: Text.ElideRight
++          // A fixed width: binding it to the Row's own width would make the
++          // Row's implicit size depend on itself.
++          width: Style.space(150)
++        }
++      }
++
++      Row {
++        spacing: Style.space(14)
++
++        Text {
++          textFormat: Text.PlainText
++          text: "Speichern"
++          color: saveMouse.containsMouse ? Style.hoverStateColor(root.foreground, Commons.Color.accent) : root.foreground
++          font.family: root.fontFamily
++          font.pixelSize: Style.font.body
++          font.bold: true
++
++          MouseArea {
++            id: saveMouse
++            anchors.fill: parent
++            anchors.margins: -Style.space(4)
++            hoverEnabled: true
++            cursorShape: Qt.PointingHandCursor
++            onClicked: root.submitCreate()
++          }
++        }
++
++        Text {
++          textFormat: Text.PlainText
++          text: "Abbrechen"
++          color: Qt.darker(root.foreground, 1.5)
++          font.family: root.fontFamily
++          font.pixelSize: Style.font.body
++
++          MouseArea {
++            id: cancelMouse
++            anchors.fill: parent
++            anchors.margins: -Style.space(4)
++            hoverEnabled: true
++            cursorShape: Qt.PointingHandCursor
++            onClicked: root.cancelCreate()
++          }
++        }
++      }
++
++      Text {
++        width: parent.width
++        visible: root.saveMessage !== ""
++        textFormat: Text.PlainText
++        text: root.saveMessage
++        color: root.saveFailed
++          ? Style.selectedStateColor(root.foreground, Commons.Color.accent)
++          : Qt.darker(root.foreground, 1.4)
++        font.family: root.fontFamily
++        font.pixelSize: Style.font.bodySmall
++        wrapMode: Text.WordWrap
++      }
++    }
++
++    // ---- One row per event: the time in a fixed gutter, the title beside it,
++    //      so titles line up down the block instead of following the time.
++    Repeater {
++      model: root.editing ? [] : root.selectedEvents
++
++      Item {
++        required property var modelData
++
++        width: column.width
++        height: Math.max(timeText.implicitHeight, titleText.implicitHeight) + Style.space(3)
++
++        Text {
++          id: timeText
++          textFormat: Text.PlainText
++          anchors.left: parent.left
++          anchors.top: parent.top
++          width: Style.space(82)
++          text: Events.timeLabel(modelData, root.allDayText)
++          color: Qt.darker(root.foreground, 1.5)
++          font.family: root.fontFamily
++          font.pixelSize: Style.font.body
++        }
++
++        Text {
++          id: titleText
++          textFormat: Text.PlainText
++          anchors.left: timeText.right
++          anchors.right: parent.right
++          anchors.top: parent.top
++          text: modelData.title !== "" ? modelData.title : Events.summaryLine(modelData, root.allDayText)
++          color: root.foreground
++          font.family: root.fontFamily
++          font.pixelSize: Style.font.body
++          elide: Text.ElideRight
++        }
++
++        // Right-clicking an entry offers the same form as the heading, filled
++        // with that entry's time, so "same again tomorrow" is two clicks.
++        MouseArea {
++          anchors.fill: parent
++          acceptedButtons: Qt.RightButton
++          onClicked: root.beginCreateFrom(modelData)
++        }
++      }
++    }
++
++    // ---- Nothing to list: a free day, or khal not answering. Dimmed so the
++    //      grid above stays the loudest thing in the popup.
++    Text {
++      visible: !root.editing && root.selectedEvents.length === 0
++      width: parent.width
++      textFormat: Text.PlainText
++      text: root.emptyLabel
++      color: Qt.darker(root.foreground, 1.7)
++      font.family: root.fontFamily
++      font.pixelSize: Style.font.body
++      wrapMode: Text.WordWrap
++    }
++  }
++}
+diff -ruN --exclude=bin omarchy-clock-upstream/manifest.json clone/manifest.json
+--- omarchy-clock-upstream/manifest.json	2026-12-04 13:56:33
++++ clone/manifest.json	2026-12-04 14:40:30
+@@ -1,10 +1,10 @@
+ {
+   "schemaVersion": 1,
+-  "id": "omarchy.clock",
+-  "name": "Clock",
++  "id": "sreazy.clock",
++  "name": "Kalender-Uhr",
+   "version": "1.0.0",
+   "author": "Omarchy",
+-  "description": "Date/time label with a calendar popup",
++  "description": "Uhr mit Kalender-Popup, das die Termine aus khal zeigt",
+   "kinds": [
+     "bar-widget"
+   ],
+@@ -12,9 +12,53 @@
+     "barWidget": "BarWidget.qml"
+   },
+   "barWidget": {
+-    "displayName": "Clock",
+-    "description": "Date/time label with a calendar popup",
++    "displayName": "Kalender-Uhr",
++    "description": "Uhr mit Kalender-Popup: Monatsraster mit Punkten an Tagen mit Terminen und der Tagesliste aus khal (links/rechts blättern, Tag anklicken).",
+     "category": "Time",
+-    "allowMultiple": false
++    "allowMultiple": false,
++    "defaults": {
++      "khalCommand": "khal",
++      "emptyText": "keine Termine",
++      "allDayText": "ganztägig",
++      "calendar": "",
++      "syncCommand": "vdirsyncer sync"
++    },
++    "schema": [
++      {
++        "key": "khalCommand",
++        "type": "string",
++        "label": "khal-Kommando",
++        "defaultValue": "khal"
++      },
++      {
++        "key": "emptyText",
++        "type": "string",
++        "label": "Text ohne Termine",
++        "defaultValue": "keine Termine"
++      },
++      {
++        "key": "allDayText",
++        "type": "string",
++        "label": "Text für ganztägige Termine",
++        "defaultValue": "ganztägig"
++      },
++      {
++        "key": "calendar",
++        "type": "string",
++        "label": "Kalender für neue Termine",
++        "defaultValue": "",
++        "description": "Leer heißt: khal nimmt seinen Standardkalender (default_calendar)."
++      },
++      {
++        "key": "syncCommand",
++        "type": "string",
++        "label": "Befehl nach dem Speichern",
++        "defaultValue": "vdirsyncer sync",
++        "description": "Schickt einen neuen Termin sofort zum Server. Leer schaltet es ab."
++      }
++    ]
++  },
++  "omarchy": {
++    "clonedFrom": "omarchy.clock"
+   }
+ }

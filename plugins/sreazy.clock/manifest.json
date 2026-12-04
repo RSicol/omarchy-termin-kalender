@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "id": "sreazy.clock",
+  "name": "Kalender-Uhr",
+  "version": "1.0.0",
+  "author": "Omarchy",
+  "description": "Uhr mit Kalender-Popup, das die Termine aus khal zeigt",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Kalender-Uhr",
+    "description": "Uhr mit Kalender-Popup: Monatsraster mit Punkten an Tagen mit Terminen und der Tagesliste aus khal (links/rechts blättern, Tag anklicken).",
+    "category": "Time",
+    "allowMultiple": false,
+    "defaults": {
+      "khalCommand": "khal",
+      "emptyText": "keine Termine",
+      "allDayText": "ganztägig",
+      "calendar": "",
+      "syncCommand": "vdirsyncer sync"
+    },
+    "schema": [
+      {
+        "key": "khalCommand",
+        "type": "string",
+        "label": "khal-Kommando",
+        "defaultValue": "khal"
+      },
+      {
+        "key": "emptyText",
+        "type": "string",
+        "label": "Text ohne Termine",
+        "defaultValue": "keine Termine"
+      },
+      {
+        "key": "allDayText",
+        "type": "string",
+        "label": "Text für ganztägige Termine",
+        "defaultValue": "ganztägig"
+      },
+      {
+        "key": "calendar",
+        "type": "string",
+        "label": "Kalender für neue Termine",
+        "defaultValue": "",
+        "description": "Leer heißt: khal nimmt seinen Standardkalender (default_calendar)."
+      },
+      {
+        "key": "syncCommand",
+        "type": "string",
+        "label": "Befehl nach dem Speichern",
+        "defaultValue": "vdirsyncer sync",
+        "description": "Schickt einen neuen Termin sofort zum Server. Leer schaltet es ab."
+      }
+    ]
+  },
+  "omarchy": {
+    "clonedFrom": "omarchy.clock"
+  }
+}
