@@ -29,6 +29,33 @@ function isTruthyFlag(value) {
   return TRUTHY.indexOf(asText(value).trim().toLowerCase()) !== -1
 }
 
+// Minutes since midnight for the bar's own clock, the same unit the helper puts
+// on every event as startMinutes/endMinutes.
+function minutesOf(date) {
+  var when = date || new Date()
+  return when.getHours() * 60 + when.getMinutes()
+}
+
+// Only what is still ahead: an event counts until its end time has passed, so
+// one that is running right now stays in the bar. Events without an end time
+// (all-day ones) never expire on their own.
+function isUpcoming(event, nowMinutes) {
+  var ends = event ? event.endMinutes : null
+  // null/undefined mean "khal gave no end time" — an all-day event, or an
+  // answer from a plain `khal list` without the helper's minutes. Those never
+  // expire on their own, because nothing here knows when they end.
+  if (ends === null || ends === undefined || ends === "") return true
+  var minutes = Number(ends)
+  if (!isFinite(minutes)) return true
+  return minutes > nowMinutes
+}
+
+function upcomingEvents(events, nowMinutes) {
+  var list = Array.isArray(events) ? events : []
+  var now = isFinite(Number(nowMinutes)) ? Number(nowMinutes) : minutesOf()
+  return list.filter(function(event) { return isUpcoming(event, now) })
+}
+
 // One event record -> { start, end, title, allDay }. The helper's field names
 // and khal's own ("start-time", "all-day") are both understood, so the raw
 // khal shape stays readable.
@@ -38,11 +65,22 @@ function normalizeEvent(item) {
   var start = asText(item.start !== undefined ? item.start : item["start-time"]).trim()
   var end = asText(item.end !== undefined ? item.end : item["end-time"]).trim()
   var allDay = item.allDay !== undefined ? isTruthyFlag(item.allDay) : isTruthyFlag(item["all-day"])
+  // The minutes are only there to sort today's events against the clock; a
+  // plain khal answer has no such fields, and then nothing expires.
+  var startMinutes = Number(item.startMinutes)
+  var endMinutes = Number(item.endMinutes)
   // A timed record with neither a title nor a start carries nothing to show.
   // An all-day record without a title still marks the day as taken, so it
   // stays and shows the configured marker.
   if (title === "" && start === "" && !allDay) return null
-  return { start: start, end: end, title: title, allDay: allDay }
+  return {
+    start: start,
+    end: end,
+    title: title,
+    allDay: allDay,
+    startMinutes: isFinite(startMinutes) && item.startMinutes !== null ? startMinutes : null,
+    endMinutes: isFinite(endMinutes) && item.endMinutes !== null ? endMinutes : null
+  }
 }
 
 // The whole answer -> { date, events, error }. An unreadable answer is an
@@ -147,23 +185,38 @@ function tooltip(events, options) {
   return parts.join(joiner)
 }
 
-// What the bar shows for one answer: the day's events, the empty state, or —
-// when khal could not answer — a marker. A broken calendar has to be visible
-// as such; showing "keine Termine" for it would be a quiet lie.
+// What the bar shows for one answer: what is still ahead today, the empty
+// state, or — when khal could not answer — a marker. A broken calendar has to
+// be visible as such; showing "keine Termine" for it would be a quiet lie.
+//
+// A day whose events have all ended is not the same as a day that never had
+// any, so it gets its own wording: the bar looks forward, and saying "no
+// events" at 18:00 after three of them would be wrong.
 function barStatus(document, options) {
   var doc = document || {}
   var opts = options || {}
-  if (Array.isArray(doc.events) && doc.events.length > 0) return barLabel(doc.events, opts)
+  var all = Array.isArray(doc.events) ? doc.events : []
+  var now = isFinite(Number(opts.nowMinutes)) ? Number(opts.nowMinutes) : minutesOf()
+  var upcoming = upcomingEvents(all, now)
+
+  if (upcoming.length > 0) return barLabel(upcoming, opts)
   if (asText(doc.error) !== "") return asText(opts.errorText) || "khal?"
+  if (all.length > 0) return asText(opts.doneText) || "keine weiteren Termine"
   return barLabel([], opts)
 }
 
-// The tooltip for one answer: the schedule, or why there is none.
+// The tooltip for one answer: the schedule still ahead, or why there is none.
+// The whole day is the popup's job; the bar speaks about what is coming.
 function tooltipStatus(document, options) {
   var doc = document || {}
   var opts = options || {}
-  if (Array.isArray(doc.events) && doc.events.length > 0) return tooltip(doc.events, opts)
+  var all = Array.isArray(doc.events) ? doc.events : []
+  var now = isFinite(Number(opts.nowMinutes)) ? Number(opts.nowMinutes) : minutesOf()
+  var upcoming = upcomingEvents(all, now)
+
+  if (upcoming.length > 0) return tooltip(upcoming, opts)
   if (asText(doc.error) !== "") return "khal: " + asText(doc.error)
+  if (all.length > 0) return asText(opts.doneText) || "keine weiteren Termine"
   return tooltip([], opts)
 }
 

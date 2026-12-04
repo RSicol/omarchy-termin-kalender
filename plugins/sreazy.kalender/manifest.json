@@ -31,7 +31,8 @@
       "allDayText": "ganztägig",
       "khalCommand": "khal",
       "dayViewCommand": "omarchy-launch-or-focus-tui khal interactive",
-      "errorText": "khal?"
+      "errorText": "khal?",
+      "doneText": "keine weiteren Termine"
     },
     "schema": [
       {
@@ -74,6 +75,13 @@
         "type": "string",
         "label": "Text ohne Termine",
         "defaultValue": "keine Termine"
+      },
+      {
+        "key": "doneText",
+        "type": "string",
+        "label": "Anzeige, wenn alle Termine vorbei sind",
+        "defaultValue": "keine weiteren Termine",
+        "description": "Die Leiste zeigt nur noch Bevorstehendes; ein Tag, dessen Termine alle vorbei sind, sagt das anders als ein freier Tag."
       },
       {
         "key": "errorText",

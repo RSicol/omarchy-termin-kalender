@@ -16,7 +16,7 @@ zeigen, was khal für den Tag meldet.
 
 | Plugin | Was es tut |
 |---|---|
-| `sreazy.kalender` | Bar-Widget: die heutigen Termine als eine Zeile neben der Uhr. Linksklick öffnet `khal interactive`, Rechtsklick liest khal neu. |
+| `sreazy.kalender` | Bar-Widget: die **noch bevorstehenden** Termine als eine Zeile neben der Uhr. Ein laufender Termin bleibt, bis seine Endzeit vorbei ist. Linksklick öffnet `khal interactive`, Rechtsklick liest khal neu. |
 | `sreazy.clock` | Klon der eingebauten Uhr (`omarchy.clock`), deren Kalender-Popup die Termine zeigt: ein Punkt an jedem Tag mit Terminen, die Tagesliste unter dem Monatsraster — und ein Rechtsklick, der einen neuen Termin anlegt (Titel, von, bis) und ihn in den Kalender schreibt. |
 
 Der Uhr-Klon ist der von Omarchy vorgesehene Weg, ein eingebautes Widget zu
@@ -125,7 +125,8 @@ Omarchy-Einstellungen. Jede Einstellung hat einen funktionierenden Default.
 | `maxEvents` | `3` | höchstens sichtbare Termine, Rest als `+N` |
 | `maxTitleChars` | `22` | Titel ab dieser Länge kürzen (`…`) |
 | `separator` | `" · "` | Trenner zwischen zwei Terminen |
-| `emptyText` | `"keine Termine"` | Leerzustand |
+| `emptyText` | `"keine Termine"` | Leerzustand an einem freien Tag |
+| `doneText` | `"keine weiteren Termine"` | Anzeige, wenn alle Termine des Tages vorbei sind |
 | `allDayText` | `"ganztägig"` | ganztägiger Termin ohne Uhrzeit |
 | `errorText` | `"khal?"` | Anzeige, wenn khal nicht antwortet |
 | `khalCommand` | `"khal"` | Pfad/Name des khal-Binaries |

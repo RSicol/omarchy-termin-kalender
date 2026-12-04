@@ -87,6 +87,10 @@ Im Popup: Punkt unter jedem Tag mit Terminen, unten `TERMINE` mit der
 Tagesliste (`14:00 Android-Test`, `16:00 Mac-Test`), Tag anklicken oder mit
 `,`/`.` durchschalten.
 
+Die Leiste filtert: nur noch bevorstehende und laufende Termine (`Ende > jetzt`).
+Der Statusaufruf oben zeigt also im Tagesverlauf weniger als das Popup — nach
+15:00 nur noch `16:00 Mac-Test`, nach 16:30 `keine weiteren Termine`.
+
 ## Bedienung
 
 | Ort | Eingabe | Wirkung |

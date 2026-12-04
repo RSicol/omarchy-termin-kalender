@@ -22,7 +22,13 @@ Both are handled here, so the QML only ever sees one document:
         {"ok": true, ...}  or  {"ok": false, "error": "..."}
         writes the event with `khal new`; vdirsyncer uploads it later
 
-    EVENT = {"start": "14:00", "end": "15:00", "title": "...", "allDay": false}
+    EVENT = {"start": "14:00", "end": "15:00", "title": "...", "allDay": false,
+             "startMinutes": 840, "endMinutes": 900}
+
+`start`/`end` are khal's own rendering (its configured time format, which may
+be 12-hour), so `startMinutes`/`endMinutes` say the same thing as minutes since
+midnight for anything that has to compare them with a clock. They are null when
+there is no time to give, which is the all-day case.
 
 The command always exits 0 for these modes and reports problems inside the
 document ("error"), because a widget reads the answer, not the exit status.
@@ -60,6 +66,25 @@ DATE_FORMATS = (
 # day it is, and khal's date fields carry the configured format, not ISO.
 FIELDS = ("start-time", "end-time", "title", "all-day")
 
+# khal renders times with the user's `timeformat`, so the same event can read
+# "14:00" or "2:00 PM" on two machines. Comparing a time with the clock needs a
+# number, so every event carries its times in minutes as well.
+TIME_PATTERNS = ("%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M%p")
+
+
+def time_minutes(text):
+    """Minutes since midnight for khal's rendered time, or None."""
+    value = str(text or "").strip()
+    if not value:
+        return None
+    for pattern in TIME_PATTERNS:
+        try:
+            parsed = datetime.datetime.strptime(value, pattern)
+        except ValueError:
+            continue
+        return parsed.hour * 60 + parsed.minute
+    return None
+
 
 def normalize(item):
     """khal's event object -> the four fields the widgets use."""
@@ -71,7 +96,14 @@ def normalize(item):
     all_day = str(item.get("all-day") or "").strip().lower() in ("true", "yes", "1")
     if not title and not start and not all_day:
         return None
-    return {"start": start, "end": end, "title": title, "allDay": all_day}
+    return {
+        "start": start,
+        "end": end,
+        "title": title,
+        "allDay": all_day,
+        "startMinutes": time_minutes(start),
+        "endMinutes": time_minutes(end),
+    }
 
 
 def run_khal(command, arguments):

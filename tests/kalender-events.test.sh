@@ -70,7 +70,7 @@ printf '%s\n' '[{"start-time": "14:00", "end-time": "15:00", "title": "Android-T
 make_stub "$WORK/khal-day" "%Y-%m-%d" "$events_file"
 
 check "day: today's two events" \
-  '{"date": "TODAY", "events": [{"start": "14:00", "end": "15:00", "title": "Android-Test", "allDay": false}, {"start": "16:00", "end": "16:30", "title": "Mac-Test", "allDay": false}]}' \
+  '{"date": "TODAY", "events": [{"start": "14:00", "end": "15:00", "title": "Android-Test", "allDay": false, "startMinutes": 840, "endMinutes": 900}, {"start": "16:00", "end": "16:30", "title": "Mac-Test", "allDay": false, "startMinutes": 960, "endMinutes": 990}]}' \
   "$(python3 "$HELPER" day "$WORK/khal-day" | python3 -c 'import json,sys; d=json.load(sys.stdin); d["date"]="TODAY"; print(json.dumps(d))')"
 
 check "day: a free day is an empty list, not an error" \
@@ -95,6 +95,15 @@ check "day: truncated JSON is reported, not guessed" \
   "$(python3 "$HELPER" day "$WORK/khal-raw" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("error", ""))')"
 
 printf '%s\n' '[{"start-time": "14:00", "end-time": "15:00", "title": "Android-Test"}, {"start-time": "16:00", "end-time": "16:30", "title": "Mac-Test"}]' >"$events_file"
+
+# 12-hour times must compare with the clock just like 24-hour ones.
+printf '%s\n' '[{"start-time": "2:00 PM", "end-time": "3:30 PM", "title": "Call"}, {"start-time": "9:05 AM", "end-time": "9:35 AM", "title": "Frueh"}]' >"$events_file"
+check "day: 12-hour times come back as minutes as well" '840,930,545,575' \
+  "$(python3 "$HELPER" day "$WORK/khal-raw" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(",".join(str(e[k]) for e in d["events"] for k in ("startMinutes","endMinutes")))')"
+
+printf '%s\n' '[{"start-time": "", "end-time": "", "title": "Urlaub", "all-day": "True"}]' >"$events_file"
+check "day: an all-day event has no minutes" 'None,None' \
+  "$(python3 "$HELPER" day "$WORK/khal-raw" | python3 -c 'import json,sys; e=json.load(sys.stdin)["events"][0]; print("%s,%s" % (e["startMinutes"], e["endMinutes"]))')"
 
 # -------------------------------------------------------------------- month
 # December 2026 has 31 days and two events on the 4th.

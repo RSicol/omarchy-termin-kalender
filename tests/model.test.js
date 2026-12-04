@@ -51,10 +51,15 @@ function test(name, body) {
 const REAL_TODAY = JSON.stringify({
   date: "2026-12-04",
   events: [
-    { start: "14:00", end: "15:00", title: "Android-Test", allDay: false },
-    { start: "16:00", end: "16:30", title: "Mac-Test", allDay: false }
+    { start: "14:00", end: "15:00", title: "Android-Test", allDay: false, startMinutes: 840, endMinutes: 900 },
+    { start: "16:00", end: "16:30", title: "Mac-Test", allDay: false, startMinutes: 960, endMinutes: 990 }
   ]
 })
+
+// 14:53 — the Android-Test is still running, so both are ahead.
+const NOW_BEFORE_END = 14 * 60 + 53
+// 15:23 — the Android-Test is over, as in the captain's example.
+const NOW_AFTER_END = 15 * 60 + 23
 
 // The same day as plain khal prints it, which the widget still accepts.
 const RAW_KHAL_TODAY = JSON.stringify([
@@ -65,22 +70,85 @@ const RAW_KHAL_TODAY = JSON.stringify([
 test("parses the two events the notebook had today", () => {
   const events = parse(REAL_TODAY)
   assert.equal(events.length, 2)
-  assert.deepEqual(events[0], { start: "14:00", end: "15:00", title: "Android-Test", allDay: false })
-  assert.deepEqual(events[1], { start: "16:00", end: "16:30", title: "Mac-Test", allDay: false })
+  assert.deepEqual(events[0], {
+    start: "14:00", end: "15:00", title: "Android-Test", allDay: false,
+    startMinutes: 840, endMinutes: 900
+  })
+  assert.deepEqual(events[1], {
+    start: "16:00", end: "16:30", title: "Mac-Test", allDay: false,
+    startMinutes: 960, endMinutes: 990
+  })
   assert.equal(Model.barLabel(events, OPTIONS), "14:00 Android-Test · 16:00 Mac-Test")
 })
 
 test("a bare khal array still works", () => {
-  assert.deepEqual(parse(RAW_KHAL_TODAY), parse(REAL_TODAY))
-  assert.equal(Model.barLabel(parse(RAW_KHAL_TODAY), OPTIONS), "14:00 Android-Test · 16:00 Mac-Test")
+  const raw = parse(RAW_KHAL_TODAY)
+  assert.equal(raw.length, 2)
+  assert.equal(Model.barLabel(raw, OPTIONS), "14:00 Android-Test · 16:00 Mac-Test")
+  // No minutes to compare against, so nothing expires.
+  assert.equal(raw[0].endMinutes, null)
 })
 
 test("the helper's document is read as one answer", () => {
   const document = Model.parseDocument(REAL_TODAY)
   assert.equal(document.date, "2026-12-04")
   assert.equal(document.error, "")
-  assert.equal(Model.barStatus(document, OPTIONS), "14:00 Android-Test · 16:00 Mac-Test")
-  assert.equal(Model.tooltipStatus(document, OPTIONS), "14:00–15:00 Android-Test  ·  16:00–16:30 Mac-Test")
+  assert.equal(Model.barStatus(document, { ...OPTIONS, nowMinutes: NOW_BEFORE_END }), "14:00 Android-Test · 16:00 Mac-Test")
+  assert.equal(Model.tooltipStatus(document, { ...OPTIONS, nowMinutes: NOW_BEFORE_END }), "14:00–15:00 Android-Test  ·  16:00–16:30 Mac-Test")
+})
+
+test("the bar shows what is ahead: a running event stays, a passed one goes", () => {
+  const events = Model.parseDocument(REAL_TODAY).events
+  assert.equal(Model.upcomingEvents(events, NOW_BEFORE_END).length, 2)
+  const later = Model.upcomingEvents(events, NOW_AFTER_END)
+  assert.equal(later.length, 1)
+  assert.equal(later[0].title, "Mac-Test")
+})
+
+test("an event leaves the bar at the minute it ends", () => {
+  const events = Model.parseDocument(REAL_TODAY).events
+  assert.equal(Model.upcomingEvents(events, 899).length, 2)
+  assert.equal(Model.upcomingEvents(events, 900).length, 1)
+  assert.equal(Model.upcomingEvents(events, 990).length, 0)
+})
+
+test("the bar's label filters against the clock, the popup keeps the day", () => {
+  const document = Model.parseDocument(REAL_TODAY)
+  assert.equal(
+    Model.barStatus(document, { ...OPTIONS, nowMinutes: NOW_AFTER_END }),
+    "16:00 Mac-Test"
+  )
+  assert.equal(Model.barLabel(document.events, OPTIONS), "14:00 Android-Test · 16:00 Mac-Test")
+})
+
+test("a day whose events are all over says so, instead of 'no events'", () => {
+  const document = Model.parseDocument(REAL_TODAY)
+  assert.equal(
+    Model.barStatus(document, { ...OPTIONS, nowMinutes: 23 * 60 }),
+    "keine weiteren Termine"
+  )
+  assert.equal(
+    Model.tooltipStatus(document, { ...OPTIONS, nowMinutes: 23 * 60 }),
+    "keine weiteren Termine"
+  )
+  // A genuinely free day keeps the plain empty text.
+  assert.equal(Model.barStatus(Model.parseDocument('{"events":[]}'), { ...OPTIONS, nowMinutes: 600 }), "keine Termine")
+})
+
+test("an all-day event never expires on its own", () => {
+  const events = Model.parseDocument('{"events":[{"title":"Urlaub","allDay":true,"startMinutes":null,"endMinutes":null}]}').events
+  assert.equal(Model.upcomingEvents(events, 23 * 60).length, 1)
+})
+
+test("without minutes (a plain khal answer) nothing is filtered away", () => {
+  const events = Model.parseDocument(RAW_KHAL_TODAY).events
+  assert.equal(Model.upcomingEvents(events, 23 * 60).length, 2)
+})
+
+test("minutesOf turns a clock into minutes since midnight", () => {
+  assert.equal(Model.minutesOf(new Date(2026, 11, 4, 0, 0)), 0)
+  assert.equal(Model.minutesOf(new Date(2026, 11, 4, 14, 53)), 893)
+  assert.equal(Model.minutesOf(new Date(2026, 11, 4, 23, 59)), 1439)
 })
 
 test("a broken calendar reads as a marker, not as a free day", () => {
